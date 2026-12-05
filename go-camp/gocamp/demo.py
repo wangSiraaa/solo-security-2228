@@ -8,14 +8,22 @@
     python -m gocamp.demo history      演示改历史翻转结论、换根/换目标直接办理
     python -m gocamp.demo replay       另一台落子器实际回放导出 SGF
     python -m gocamp.demo sgf          演示已交分支可被阅读器解析、旧谱被拒
+    python -m gocamp.demo pl           读谱试验：馆外 PL 谱与本馆 GC 谱的实际先手
 """
 from __future__ import annotations
 
 from .arbiter import PENDING, ALLOWED, FORBIDDEN, LOCAL_DENIED, QuotaExceeded, ScopeViolation
-from .board import Play
-from .fixtures import FAMILY_ID, build_offline_judge, build_scenario, issue_training_attestations
+from .board import BLACK, WHITE, Play
+from .fixtures import (
+    EXTERNAL_BLACK_FIRST_SGF,
+    EXTERNAL_WHITE_FIRST_SGF,
+    FAMILY_ID,
+    build_offline_judge,
+    build_scenario,
+    issue_training_attestations,
+)
 from .game import RepetitionViolation
-from .sgf import export_sgf, import_sgf, replay_lines
+from .sgf import COLOR_NAMES, export_sgf, import_sgf, replay_lines
 
 KEY = b"training-archive-demo-key"
 REASON_TEXT = {
@@ -238,6 +246,40 @@ def cmd_sgf():
         print(f"未许可旧谱被拒：{type(exc).__name__}: {exc}")
 
 
+def cmd_pl():
+    """读谱试验：分别导馆外 PL 谱与本馆 GC 谱，记开课接到的实际先手。"""
+    scn = build_scenario()
+    r0 = scn.root_empty.position_id()
+
+    def show(title, imported):
+        print(f"  {title}: 实际先手={COLOR_NAMES[imported.next_color]}先 "
+              f"（来源 {imported.first_mover_source}）")
+        for note in imported.marker_notes:
+            print(f"    回看解释: {note}")
+
+    print("馆外公开谱（标准 PL 标首动方）：")
+    show("白先盘 PL[W]", import_sgf(EXTERNAL_WHITE_FIRST_SGF))
+    show("黑先盘 PL[B]", import_sgf(EXTERNAL_BLACK_FIRST_SGF))
+
+    print("\n本馆谱（GC 注释带 next=，导出亦补写标准 PL）：")
+    inhouse_text = export_sgf(scn.root_empty, BLACK, [], FAMILY_ID, r0)
+    show("本馆 GC 谱", import_sgf(inhouse_text))
+
+    print("\n旧谱没有 PL 也照常开盘：")
+    old_text = inhouse_text.replace("PL[B]", "")
+    assert "PL[" not in old_text
+    show("无 PL 旧谱", import_sgf(old_text))
+
+    print("\n合法标记彼此冲突：PL[W] 对上 GC next=黑，以教具确认的本馆 GC 为准：")
+    conflict_text = inhouse_text.replace("PL[B]", "PL[W]")
+    conflicted = import_sgf(conflict_text)
+    show("冲突谱", conflicted)
+    assert conflicted.next_color == BLACK and conflicted.marker_notes
+
+    print("\n先手随根盘一起交给计时席：open_table 直接吃 ImportedGame，"
+          "白先盘会把白席作为首起席（见 demo timing）。")
+
+
 COMMANDS = {
     "scenario": cmd_scenario,
     "offline": cmd_offline,
@@ -246,6 +288,7 @@ COMMANDS = {
     "history": cmd_history,
     "replay": cmd_replay,
     "sgf": cmd_sgf,
+    "pl": cmd_pl,
 }
 
 

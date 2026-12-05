@@ -18,6 +18,14 @@ from .search import RepetitionPair, find_repetition_pair, second_legal_response
 
 FAMILY_ID = "camp-2026-ko-01"
 
+# 馆外制作的公开棋谱样例：用标准 PL 属性标首动方（本馆谱用 GC 注释的 next=）。
+EXTERNAL_WHITE_FIRST_SGF = (
+    "(;GM[1]FF[4]SZ[3]AP[open-archive:2]PL[W];W[ab];B[ba];W[bb])"
+)
+EXTERNAL_BLACK_FIRST_SGF = (
+    "(;GM[1]FF[4]SZ[3]AP[open-archive:2]PL[B];B[aa];W[bb])"
+)
+
 
 @dataclass
 class Scenario:

@@ -1,8 +1,12 @@
 """SGF 导出/导入：已交分支可用普通棋谱阅读器打开，回放器可复核。
 
-只用标准 SGF 属性（GM/SZ/AB/AW/B/W/C），自定义元信息放进 GC 注释，
+只用标准 SGF 属性（GM/SZ/AB/AW/PL/B/W/C），自定义元信息放进 GC 注释，
 普通阅读器会忽略未知/注释内容。导入时强制根局面是外借包内的获准根，
 未许可的旧私谱不能附在根节点上。
+
+首动方标记兼容两种合法来源：馆外公开谱常用的标准 PL 属性（PL[B]/PL[W]），
+以及本馆谱 GC 注释里的 next= 字段。两者冲突时以教具确认的本馆 GC 为准，
+冲突解释写进 ImportedGame.marker_notes 留档可回看；无 PL 的旧谱照常开盘。
 """
 from __future__ import annotations
 
@@ -64,6 +68,8 @@ def export_sgf(setup: Board, next_color: int, lines: list[list[Play]],
     root.add("SZ", str(setup.size))
     root.add("AP", "gocamp:1")
     root.add("GC", f"{GAME_INFO_MARK}={family_id};root={root_id};next={next_color}")
+    # 标准 PL 首动标记：馆外阅读器与计时席都能直接读到教具确认的先手。
+    root.add("PL", "B" if next_color == BLACK else "W")
     black, white = _stone_additions(setup)
     for p in black:
         root.add("AB", p)
@@ -195,6 +201,50 @@ def _parse(text: str) -> list[SgfNode]:
     return trees
 
 
+COLOR_NAMES = {BLACK: "黑", WHITE: "白"}
+
+
+def _root_pl_color(root: SgfNode) -> Optional[int]:
+    """馆外公开谱常用的标准 PL 首动标记：PL[B] 黑先 / PL[W] 白先。"""
+    values = root.props.get("PL")
+    if not values:
+        return None
+    token = values[0].strip().upper()
+    if token == "B":
+        return BLACK
+    if token == "W":
+        return WHITE
+    raise ValueError(f"非法 PL 首动标记: {values[0]!r}（只接受 B/W）")
+
+
+def _resolve_first_mover(root: SgfNode, meta: dict) -> tuple[int, str, list[str]]:
+    """裁定开课接到的实际先手，返回 (先手, 来源, 冲突解释)。
+
+    两种合法标记：馆外 PL 属性、本馆 GC 注释的 next= 字段。
+    彼此冲突时以教具确认的本馆 GC 为准，解释留档可回看；
+    只有 PL 的馆外谱按 PL；都没有的旧谱按默认黑先。
+    """
+    notes: list[str] = []
+    pl_color = _root_pl_color(root)
+    gc_color: Optional[int] = None
+    if "next" in meta:
+        gc_color = int(meta["next"])
+        if gc_color not in (BLACK, WHITE):
+            raise ValueError(f"非法 GC next 首动标记: {meta['next']!r}")
+    if pl_color is not None and gc_color is not None and pl_color != gc_color:
+        notes.append(
+            f"首动标记冲突：馆外 PL 标{COLOR_NAMES[pl_color]}先，"
+            f"本馆 GC next 标{COLOR_NAMES[gc_color]}先；"
+            f"以教具确认的本馆 GC 为准，实际先手={COLOR_NAMES[gc_color]}。"
+        )
+        return gc_color, "GC", notes
+    if gc_color is not None:
+        return gc_color, "GC", notes
+    if pl_color is not None:
+        return pl_color, "PL", notes
+    return BLACK, "default", notes
+
+
 @dataclass
 class ImportedGame:
     family_id: str
@@ -202,6 +252,10 @@ class ImportedGame:
     next_color: int
     setup: Board
     lines: list[list[Play]]
+    # 开课接到的实际先手来源：PL（馆外公开谱）/ GC（本馆谱）/ default（无标记旧谱）。
+    first_mover_source: str = "default"
+    # 合法标记彼此冲突时的解释，留档可回看。
+    marker_notes: list[str] = field(default_factory=list)
 
 
 def import_sgf(text: str, judge: Optional[OfflineJudge] = None) -> ImportedGame:
@@ -223,7 +277,7 @@ def import_sgf(text: str, judge: Optional[OfflineJudge] = None) -> ImportedGame:
     meta = dict(kv.split("=", 1) for kv in gc.split(";") if "=" in kv)
     family_id = meta.get(GAME_INFO_MARK, "")
     root_id = meta.get("root", setup.position_id())
-    next_color = int(meta.get("next", str(BLACK)))
+    next_color, first_mover_source, marker_notes = _resolve_first_mover(root, meta)
 
     if judge is not None:
         if family_id != judge.family_id:
@@ -253,6 +307,7 @@ def import_sgf(text: str, judge: Optional[OfflineJudge] = None) -> ImportedGame:
     return ImportedGame(
         family_id=family_id, root_id=root_id, next_color=next_color,
         setup=setup, lines=lines,
+        first_mover_source=first_mover_source, marker_notes=marker_notes,
     )
 
 
